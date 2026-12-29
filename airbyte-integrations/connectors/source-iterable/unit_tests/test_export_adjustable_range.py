@@ -135,3 +135,39 @@ def test_email_stream_chunked_encoding_error_exhausted(mocker):
     assert exc_info.value.message == "Iterable Export API response repeatedly closed for the selected event window."
     assert exc_info.value.internal_message == "ChunkedEncodingError: Reached maximum number of retries: 6"
     assert exc_info.value.failure_type == FailureType.system_error
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "catalog", (["custom_event", "purchase", "sms_received", "inbox_session", "hosted_unsubscribe_click"]), indirect=True
+)
+def test_event_stream_moves_event_specific_fields_to_data(catalog, time_mock):
+    time_mock.move_to(pendulum.parse("2020-01-02"))
+    event = {
+        "createdAt": "2020-01-01 10:00:00 +00:00",
+        "email": "user@example.com",
+        "userId": "user-1",
+        "itblInternal": {"documentCreatedAt": "2020-01-01 10:00:01 +00:00"},
+        "_id": "aaf342987bb54c02b462b09099c9b506",
+        "eventName": "Test Event",
+        "campaignId": 1,
+        "Test Event": {"plan": "pro"},
+    }
+    responses.add(responses.GET, "https://api.iterable.com/api/export/data.json", body=json.dumps(event))
+
+    records = [message.record.data for message in read_from_source(catalog) if message.type == MessageType.RECORD]
+
+    assert records == [
+        {
+            "createdAt": "2020-01-01T10:00:00Z",
+            "email": "user@example.com",
+            "userId": "user-1",
+            "itblInternal": {"documentCreatedAt": "2020-01-01 10:00:01 +00:00"},
+            "data": {
+                "_id": "aaf342987bb54c02b462b09099c9b506",
+                "eventName": "Test Event",
+                "campaignId": 1,
+                "Test Event": {"plan": "pro"},
+            },
+        }
+    ]

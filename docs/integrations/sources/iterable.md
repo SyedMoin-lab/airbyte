@@ -105,7 +105,7 @@ Streams that support incremental sync use the following approaches:
 
 ### Custom fields and the `data` object
 
-Iterable projects define their own user profile and event fields, so three streams keep a fixed set of documented columns and collect everything else in a generic `data` object.
+Iterable projects define their own user profile and event fields, so the following streams keep a fixed set of documented columns and collect everything else in a generic `data` object.
 
 **Users** (connector version 1.0.0 and later) keeps the [fields Iterable manages](https://support.iterable.com/hc/en-us/articles/217744303-User-Profile-Fields-Used-by-Iterable) at the top level: `email`, `userId`, `itblUserId`, `emailListIds`, `userListIds`, `profileUpdatedAt`, `signupDate`, `signupSource`, `subscribedMessageTypeIds`, `unsubscribedChannelIds`, `unsubscribedMessageTypeIds`, `knownLitigatorFilter`, `receivedSMSDisclaimer`, `city`, `region`, `country`, `devices`, `ip`, `locale`, `phoneNumber`, `whatsAppPhoneNumber`, `profile`, and `timeZone`, plus the `itblInternal` and `itblDS` keys listed below. Every other field on the profile, including the custom fields your project defines, arrives inside `data`.
 
@@ -114,6 +114,8 @@ The Export API returns Iterable's internal metadata as flat, dotted keys rather 
 Iterable returns some profile timestamps in a space-separated format, such as `2024-01-15 10:30:00 +00:00`. The connector rewrites `signupDate`, `profileUpdatedAt`, `itblInternal.documentCreatedAt`, and `itblInternal.documentUpdatedAt` to RFC 3339 (`2024-01-15T10:30:00+00:00`) so destinations can store them as timestamps. Values in any other format pass through unchanged.
 
 **Events** keeps `_type`, `createdAt`, `email`, and `itblInternal` at the top level. Every other field, including `userId`, goes into `data`.
+
+**Inbox, SMS, Purchase, CustomEvent, and HostedUnsubscribeClick** (connector version 1.1.2 and later) keep `_type`, `createdAt`, `email`, `userId`, and `itblInternal` at the top level. Every other field goes into `data`. Earlier versions left these fields at the top level, where they aren't part of the stream schema, so the `data` column was always null.
 
 **Campaign Metrics** returns one `data` object per campaign. Iterable serves these metrics as CSV, and the connector parses each row into `data`, so individual metrics are keys inside that object rather than top-level columns.
 
@@ -142,6 +144,7 @@ If you use Airbyte Cloud and your organization restricts access to specific IPs,
 
 | Version | Date       | Pull Request                                             | Subject                                                                                                                                                                    |
 |:--------|:-----------|:---------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 1.1.2 | 2026-12-30 | [*PR_NUMBER_PLACEHOLDER*](https://github.com/airbytehq/airbyte/pull/*PR_NUMBER_PLACEHOLDER*) | Move the event-specific fields of the `custom_event`, `purchase`, `hosted_unsubscribe_click`, inbox and SMS streams into the `data` object declared in their schema, instead of leaving `data` null |
 | 1.1.1 | 2026-12-22 | [94453](https://github.com/airbytehq/airbyte/pull/94453) | Upgrade to `airbyte-cdk` `7.53.0`. Records omit top-level fields whose value is null; destinations still load them as null. `lists`, `campaigns`, `channels`, `message_types` and `metadata` no longer resume a full refresh: a retried attempt reads them again from the start. |
 | 1.1.0 | 2026-11-26 | [94078](https://github.com/airbytehq/airbyte/pull/94078) | Read the `users` stream through the asynchronous Export API (start a job, poll it, download its files) instead of the synchronous `GET /api/export/data.json`, which Iterable closes before large user exports finish. Record shape unchanged. |
 | 1.0.2 | 2026-11-11 | [85908](https://github.com/airbytehq/airbyte/pull/85908) | Paginate `GET /api/campaigns` (the `campaigns` stream and the campaign lookup used by `campaigns_metrics`) using the Iterable API's page and pageSize parameters. |

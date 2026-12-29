@@ -24,6 +24,27 @@ class EventsRecordExtractor(DpathExtractor):
             yield {**record_dict_common_fields, "data": record_dict}
 
 
+# Fields declared at the top level of the `events` schema, which the export-based event streams share.
+STANDARD_EVENT_FIELDS = frozenset({"itblInternal", "_type", "createdAt", "email", "userId"})
+
+
+def standardize_event_record(record: Mapping[str, Any]) -> Dict[str, Any]:
+    """Keep the fields every event has at the top level and move the event-specific ones under `data`.
+
+    The Iterable export API returns flat events. Destinations materialize only the declared fields,
+    so an event-specific field left at the top level never reaches the destination table.
+    """
+    standard: Dict[str, Any] = {}
+    data: Dict[str, Any] = {}
+    for key, value in record.items():
+        if key in STANDARD_EVENT_FIELDS:
+            standard[key] = value
+        else:
+            data[key] = value
+    standard["data"] = data
+    return standard
+
+
 # Fields documented by Iterable as managed or used for sending messages.
 # Reference: https://support.iterable.com/hc/en-us/articles/217744303
 STANDARD_USER_FIELDS = frozenset(

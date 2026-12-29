@@ -25,7 +25,7 @@ from airbyte_cdk.sources.streams.core import CheckpointMixin, package_name_from_
 from airbyte_cdk.sources.streams.http import HttpStream
 from airbyte_cdk.sources.streams.http.exceptions import DefaultBackoffException, UserDefinedBackoffException
 from airbyte_cdk.sources.utils.schema_helpers import ResourceSchemaLoader
-from source_iterable.components import standardize_user_record
+from source_iterable.components import standardize_event_record, standardize_user_record
 from source_iterable.slice_generators import AdjustableSliceGenerator, RangeSliceGenerator, StreamSlice
 from source_iterable.utils import dateutil_parse
 
@@ -402,6 +402,14 @@ class IterableExportEventsStreamAdjustableRange(IterableExportStreamAdjustableRa
         return ResourceSchemaLoader(package_name_from_class(self.__class__)).get_schema("events")
 
 
+class IterableExportGenericEventsStream(IterableExportEventsStreamAdjustableRange):
+    """Event streams whose event-specific fields are not known in advance and go to the `data` object of the 'events' schema"""
+
+    def parse_response(self, response: requests.Response, **kwargs) -> Iterable[Mapping]:
+        for record in super().parse_response(response, **kwargs):
+            yield standardize_event_record(record)
+
+
 class Campaigns(IterableStream):
     data_field = "campaigns"
     page_size = 1000
@@ -598,47 +606,47 @@ class InAppSendSkip(IterableExportEventsStreamAdjustableRange):
     data_field = "inAppSendSkip"
 
 
-class InboxSession(IterableExportEventsStreamAdjustableRange):
+class InboxSession(IterableExportGenericEventsStream):
     data_field = "inboxSession"
 
 
-class InboxMessageImpression(IterableExportEventsStreamAdjustableRange):
+class InboxMessageImpression(IterableExportGenericEventsStream):
     data_field = "inboxMessageImpression"
 
 
-class SmsSend(IterableExportEventsStreamAdjustableRange):
+class SmsSend(IterableExportGenericEventsStream):
     data_field = "smsSend"
 
 
-class SmsBounce(IterableExportEventsStreamAdjustableRange):
+class SmsBounce(IterableExportGenericEventsStream):
     data_field = "smsBounce"
 
 
-class SmsClick(IterableExportEventsStreamAdjustableRange):
+class SmsClick(IterableExportGenericEventsStream):
     data_field = "smsClick"
 
 
-class SmsReceived(IterableExportEventsStreamAdjustableRange):
+class SmsReceived(IterableExportGenericEventsStream):
     data_field = "smsReceived"
 
 
-class SmsSendSkip(IterableExportEventsStreamAdjustableRange):
+class SmsSendSkip(IterableExportGenericEventsStream):
     data_field = "smsSendSkip"
 
 
-class SmsUsageInfo(IterableExportEventsStreamAdjustableRange):
+class SmsUsageInfo(IterableExportGenericEventsStream):
     data_field = "smsUsageInfo"
 
 
-class Purchase(IterableExportEventsStreamAdjustableRange):
+class Purchase(IterableExportGenericEventsStream):
     data_field = "purchase"
 
 
-class CustomEvent(IterableExportEventsStreamAdjustableRange):
+class CustomEvent(IterableExportGenericEventsStream):
     data_field = "customEvent"
 
 
-class HostedUnsubscribeClick(IterableExportEventsStreamAdjustableRange):
+class HostedUnsubscribeClick(IterableExportGenericEventsStream):
     data_field = "hostedUnsubscribeClick"
 
 
