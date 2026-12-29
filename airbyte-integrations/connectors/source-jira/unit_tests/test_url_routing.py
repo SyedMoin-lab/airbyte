@@ -6,6 +6,7 @@ from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import pytest
+from components import JiraOAuthAuthenticator
 from conftest import _YAML_FILE_PATH
 
 from airbyte_cdk.sources.declarative.yaml_declarative_source import YamlDeclarativeSource
@@ -166,3 +167,45 @@ def test_url_routing_by_credential_type(
     assert type(authenticator).__name__ == expected_authenticator
     if expected_token:
         assert authenticator.token == expected_token
+
+
+@pytest.fixture
+def mock_atlassian_oauth(monkeypatch):
+    """Mock the token and the accessible-resources responses of an app with access to three sites."""
+    for attribute, value in {"_shared_access_token": None, "_shared_token_expiry": 0.0, "_shared_refresh_token": None}.items():
+        monkeypatch.setattr(JiraOAuthAuthenticator, attribute, value)
+    resources = [
+        {"id": "cloud-id-dev", "url": "https://dev-acme.atlassian.net"},
+        {"id": "cloud-id-acme", "url": "https://acme.atlassian.net"},
+        {"id": "cloud-id-custom", "url": "https://jira.acme.com"},
+    ]
+    responses = [BytesIO(json.dumps(body).encode()) for body in ({"access_token": "access-token"}, resources)]
+    with patch("components.urllib.request.urlopen", side_effect=responses):
+        yield
+
+
+def _oauth_config(domain):
+    credentials = {"auth_type": "OAuth2.0", "client_id": "client-id", "client_secret": "client-secret", "refresh_token": "refresh-token"}
+    return {"domain": domain, "credentials": credentials}
+
+
+@pytest.mark.parametrize(
+    "domain, expected_cloud_id",
+    [
+        pytest.param("acme.atlassian.net", "cloud-id-acme", id="domain_is_part_of_another_site"),
+        pytest.param("Acme.Atlassian.net", "cloud-id-acme", id="case_insensitive"),
+        pytest.param("dev-acme.atlassian.net", "cloud-id-dev", id="longer_domain"),
+        pytest.param("jira.acme.com", "cloud-id-custom", id="custom_domain"),
+    ],
+)
+def test_oauth_resolves_cloud_id_of_the_configured_site(mock_atlassian_oauth, domain, expected_cloud_id):
+    config = _oauth_config(domain)
+
+    JiraOAuthAuthenticator(config=config, parameters={})
+
+    assert config["credentials"]["cloud_id"] == expected_cloud_id
+
+
+def test_oauth_fails_when_no_site_has_the_configured_domain(mock_atlassian_oauth):
+    with pytest.raises(ValueError, match="No Jira Cloud instance found for domain 'me.atlassian.net'"):
+        JiraOAuthAuthenticator(config=_oauth_config("me.atlassian.net"), parameters={})

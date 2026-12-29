@@ -89,7 +89,8 @@ class JiraOAuthAuthenticator:
             resources = json.load(resp)
 
         for resource in resources:
-            if domain in resource.get("url", ""):
+            # The whole host has to match: `acme.atlassian.net` is also a part of `dev-acme.atlassian.net`
+            if urllib.parse.urlsplit(resource.get("url") or "").hostname == domain.lower():
                 self.config["credentials"]["cloud_id"] = resource["id"]
                 return
 
