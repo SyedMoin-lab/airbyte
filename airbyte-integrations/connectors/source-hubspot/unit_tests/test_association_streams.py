@@ -208,11 +208,12 @@ class TestCustomObjectAssociationStreamRefResolution:
         assert custom_schema == base_schema
 
     def test_custom_stream_inherits_paginator(self, resolved_manifest):
-        """Custom association stream should inherit NoPagination from the base."""
+        """Custom association stream should inherit the per-object pagination of the associations from the base."""
         base_paginator = resolved_manifest["definitions"]["base_association_stream"]["retriever"]["paginator"]
         custom_paginator = resolved_manifest["definitions"]["base_custom_object_association_stream"]["retriever"]["paginator"]
         assert custom_paginator == base_paginator
-        assert custom_paginator["type"] == "NoPagination"
+        assert custom_paginator["type"] == "DefaultPaginator"
+        assert custom_paginator["pagination_strategy"]["class_name"].endswith(".HubspotAssociationsPaginationStrategy")
 
     def test_custom_stream_overrides_error_handler(self, resolved_manifest):
         """Custom association stream should override the error handler with its own (including 400/403 FAIL filters)."""
@@ -523,6 +524,51 @@ class TestCustomObjectAssociationCursorField:
         request_body = parent_search.last_request.json()
         assert [filter_["propertyName"] for filter_ in request_body["filters"][:2]] == [expected_cursor] * 2
         assert request_body["properties"] == ["hs_object_id", expected_cursor]
+
+    @freezegun.freeze_time("2024-03-02T00:00:00Z")
+    def test_association_read_requests_the_next_page_of_each_object(self, requests_mock, mock_config):
+        """HubSpot pages the associations of each object separately, only the objects with more associations are requested again."""
+        config = mock_config | {
+            "start_date": "2024-03-01T00:00:00Z",
+            "custom_object_association_streams": [{"from_object": "p_custom", "to_object": "contacts"}],
+        }
+        association = {"associationTypes": [{"typeId": 1, "category": "USER_DEFINED", "label": "test"}]}
+        requests_mock.get("https://api.hubapi.com/crm/v3/schemas", json={})
+        requests_mock.post(
+            "https://api.hubapi.com/crm/v3/objects/p_custom/search",
+            json={
+                "results": [
+                    {"id": object_id, "properties": {"hs_lastmodifieddate": "2024-03-01T12:00:00.000Z"}} for object_id in ("123", "456")
+                ]
+            },
+        )
+        associations = requests_mock.post(
+            "https://api.hubapi.com/crm/v4/associations/p_custom/contacts/batch/read",
+            [
+                {
+                    "json": {
+                        "results": [
+                            {"from": {"id": "123"}, "to": [association | {"toObjectId": 1}], "paging": {"next": {"after": "NTAw"}}},
+                            {"from": {"id": "456"}, "to": [association | {"toObjectId": 2}]},
+                        ]
+                    }
+                },
+                {"json": {"results": [{"from": {"id": "123"}, "to": [association | {"toObjectId": 3}]}]}},
+            ],
+        )
+
+        output = read_from_stream(config, "associations_p_custom_contacts", SyncMode.full_refresh)
+
+        assert not output.errors
+        assert [(record.record.data["from_id"], record.record.data["to_id"]) for record in output.records] == [
+            ("123", "1"),
+            ("456", "2"),
+            ("123", "3"),
+        ]
+        assert [request.json() for request in associations.request_history] == [
+            {"inputs": [{"id": "123"}, {"id": "456"}]},
+            {"inputs": [{"id": "123", "after": "NTAw"}]},
+        ]
 
 
 class TestCustomObjectAssociationExtractor:

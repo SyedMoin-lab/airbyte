@@ -51,6 +51,11 @@ Associations v4 batch read endpoint, passing in the record IDs from the primary 
 fundamental limitation of HubSpot's API design -- there is no way to include association data in a
 single search request.
 
+HubSpot pages the associated records of each input object separately. An object with more associated
+records than one response holds gets its own `paging.next.after` in the results.
+`HubspotAssociationsPaginationStrategy` then sends another batch read with only these objects and their
+cursors, until no result has a cursor left. The association streams in `manifest.yaml` use the same strategy.
+
 **Why this matters:** Each page of CRM search results silently triggers N additional API calls -- one per association type configured on that stream. For example, the `deals` stream fetches associations for companies, contacts, and line items, so every single page of deals costs 4 HTTP requests total (1 search + 3 association batches). Adding a new association to a stream's config quietly increases API usage across every page of every sync.
 
 ---

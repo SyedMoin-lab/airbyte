@@ -36,6 +36,7 @@ from airbyte_cdk.sources.declarative.requesters.error_handlers.backoff_strategie
 )
 from airbyte_cdk.sources.declarative.requesters.error_handlers.default_error_handler import DefaultErrorHandler
 from airbyte_cdk.sources.declarative.requesters.error_handlers.http_response_filter import HttpResponseFilter
+from airbyte_cdk.sources.declarative.requesters.paginators.default_paginator import DefaultPaginator
 from airbyte_cdk.sources.declarative.requesters.paginators.strategies.pagination_strategy import PaginationStrategy
 from airbyte_cdk.sources.declarative.requesters.request_options import InterpolatedRequestOptionsProvider
 from airbyte_cdk.sources.declarative.requesters.requester import Requester
@@ -744,6 +745,37 @@ class HubspotAssociationsExtractor(RecordExtractor):
             yield from records_by_pk.values()
 
 
+@dataclass
+class HubspotAssociationsPaginationStrategy(PaginationStrategy):
+    """
+    Pages the associations batch/read endpoint, where every object of the request has its own cursor.
+
+    A result has `paging.next.after` only when its object has more associated records than were returned, so the next
+    request lists just these objects, each with its `after`.
+    """
+
+    @property
+    def initial_token(self) -> Optional[Any]:
+        return None
+
+    def next_page_token(
+        self,
+        response: requests.Response,
+        last_page_size: int,
+        last_record: Optional[Record],
+        last_page_token_value: Optional[Any] = None,
+    ) -> Optional[Any]:
+        next_inputs = []
+        for result in response.json().get("results", []):
+            after = ((result.get("paging") or {}).get("next") or {}).get("after")
+            if after:
+                next_inputs.append({"id": result["from"]["id"], "after": after})
+        return next_inputs or None
+
+    def get_page_size(self) -> Optional[int]:
+        return None
+
+
 def build_associations_retriever(
     *,
     associations_list: Union[List[str], InterpolatedString],
@@ -806,7 +838,9 @@ def build_associations_retriever(
         http_method="POST",
         authenticator=authenticator,
         request_options_provider=InterpolatedRequestOptionsProvider(
-            request_body_json={"inputs": "{{ stream_slice.extra_fields['record_ids'] }}"},
+            request_body_json={
+                "inputs": "{{ next_page_token['next_page_token'] if next_page_token else stream_slice.extra_fields['record_ids'] }}"
+            },
             config=config,
             parameters=parameters,
         ),
@@ -883,7 +917,12 @@ def build_associations_retriever(
         primary_key=None,
         requester=requester,
         record_selector=selector,
-        paginator=None,  # batch/read never paginates
+        paginator=DefaultPaginator(
+            pagination_strategy=HubspotAssociationsPaginationStrategy(),
+            url_base="https://api.hubapi.com",
+            config=config,
+            parameters=parameters,
+        ),
         stream_slicer=slicer,
         config=config,
         parameters=parameters,

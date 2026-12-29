@@ -7,7 +7,7 @@ For general guidance on contributing to Airbyte connectors, see the
 
 Full technical detail for each item lives in [AGENTS.md](./AGENTS.md).
 
-1. **HubspotAssociationsExtractor: Hidden API Calls Inside Record Extraction** -- CRM search streams make extra batch requests to fetch the associations of every page of results. Each association type added to a stream adds one request per page to every sync.
+1. **HubspotAssociationsExtractor: Hidden API Calls Inside Record Extraction** -- CRM search streams make extra batch requests to fetch the associations of every page of results. Each association type added to a stream adds at least one request per page to every sync, and more when a record has too many associations for one response.
 2. **EngagementsHttpRequester: Dual-Endpoint Selection at Runtime** -- The `engagements` stream picks one of two HubSpot endpoints at the start of each sync, depending on how recent the start date is and how many records there are. The choice holds for the whole sync, so the stream must keep a single time slice.
 3. **HubspotCRMSearchPaginationStrategy: 10,000-Result Limit Workaround** -- CRM search streams page by record ID instead of by offset. This keeps every query under HubSpot's 10,000-result limit and avoids skipping records that change during a sync.
 4. **StateDelegatingStream for Contacts, Deals, and Custom Objects** -- Contacts, deals and custom objects read from a list endpoint without state and from CRM Search with state, through two separate stream implementations, so a fix to one path does not reach the other. An opt-in setting prefixes custom objects that share a name with a built-in stream.

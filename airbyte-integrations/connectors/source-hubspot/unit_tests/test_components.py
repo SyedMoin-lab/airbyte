@@ -679,6 +679,48 @@ def test_associations_extractor(config, components_module):
         assert records[1]["contacts"] == expected_records[1]["contacts"]
 
 
+def test_associations_extractor_reads_all_pages_of_associations(requests_mock, config, components_module):
+    """HubSpot pages the associations of each record separately, only the records with more associations are requested again."""
+    response = requests.Response()
+    response._content = b'{"results": [{"id": "123"}, {"id": "456"}, {"id": "789"}]}'
+    response.status_code = 200
+
+    def result(record_id, company_ids, after=None):
+        page = {"from": {"id": record_id}, "to": [{"toObjectId": company_id, "associationTypes": []} for company_id in company_ids]}
+        return page | ({"paging": {"next": {"after": after, "link": "ignored"}}} if after else {})
+
+    associations = requests_mock.post(
+        "https://api.hubapi.com/crm/v4/associations/deals/companies/batch/read",
+        [
+            {"json": {"results": [result("123", [1, 2], "NTAw"), result("456", [3]), result("789", [4, 5], "NTAx")]}},
+            {"json": {"results": [result("123", [6, 7], "MTAwMA=="), result("789", [8])]}},
+            {"json": {"results": [result("123", [9])]}},
+        ],
+    )
+
+    extractor = components_module.HubspotAssociationsExtractor(
+        field_path=["results"],
+        entity="deals",
+        associations_list=["companies"],
+        decoder=JsonDecoder(parameters={}),
+        config=config,
+        parameters={},
+    )
+
+    records = list(extractor.extract_records(response=response))
+
+    assert records == [
+        {"id": "123", "companies": ["1", "2", "6", "7", "9"]},
+        {"id": "456", "companies": ["3"]},
+        {"id": "789", "companies": ["4", "5", "8"]},
+    ]
+    assert [request.json() for request in associations.request_history] == [
+        {"inputs": [{"id": "123"}, {"id": "456"}, {"id": "789"}]},
+        {"inputs": [{"id": "123", "after": "NTAw"}, {"id": "789", "after": "NTAx"}]},
+        {"inputs": [{"id": "123", "after": "MTAwMA=="}]},
+    ]
+
+
 def test_associations_extractor_with_permissions_error(requests_mock, oauth_config, components_module):
     """With OAuth credentials, a 401 on associations should be retried and succeed on the second attempt."""
     response = requests.Response()

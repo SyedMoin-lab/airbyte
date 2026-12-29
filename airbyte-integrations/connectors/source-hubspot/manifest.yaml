@@ -2432,7 +2432,7 @@ definitions:
             {%- for id in stream_partition['id'] -%}
             {%- set _ = transformed.append({'id': id}) -%}
             {%- endfor -%}
-            {{ transformed }}
+            {{ next_page_token['next_page_token'] if next_page_token else transformed }}
       record_selector:
         type: RecordSelector
         extractor:
@@ -2441,7 +2441,10 @@ definitions:
           from_object: "{{ parameters['from_object'] }}"
           to_object: "{{ parameters['to_object'] }}"
       paginator:
-        type: NoPagination
+        type: DefaultPaginator
+        pagination_strategy:
+          type: CustomPaginationStrategy
+          class_name: source_declarative_manifest.components.HubspotAssociationsPaginationStrategy
       partition_router:
         type: GroupingPartitionRouter
         group_size: 1000
