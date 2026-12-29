@@ -1,5 +1,6 @@
 # Copyright (c) 2023 Airbyte, Inc., all rights reserved.
 
+import csv
 import datetime
 import io
 import struct
@@ -138,3 +139,41 @@ def test_zip_content_reader_iteration():
 
     # Verify the lines extracted match expected values
     assert lines == ["line1\n", "line2\r", "line3\r\n", "line4\n"]
+
+
+def _zip_content_reader(content: bytes, encoding: str, buffer_size: int) -> ZipContentReader:
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zip_file:
+        zip_file.writestr("test_file.csv", content)
+        info = zip_file.getinfo("test_file.csv")
+    file_info = RemoteFileInsideArchive(
+        uri="test_file.zip#test_file.csv",
+        last_modified=datetime.datetime(2022, 12, 28),
+        start_offset=info.header_offset,
+        compressed_size=info.compress_size,
+        uncompressed_size=info.file_size,
+        compression_method=info.compress_type,
+    )
+    return ZipContentReader(DecompressedStream(archive, file_info), encoding, buffer_size)
+
+
+@pytest.mark.parametrize("buffer_size", [1, 7, 1024])
+@pytest.mark.parametrize("encoding", ["utf8", "utf_8_sig", "utf_16", "shift_jis", "ascii"])
+def test_zip_content_reader_multi_byte_characters(encoding, buffer_size):
+    rows = [["id", "name"], ["1", "Tokyo"], ["2", "Osaka" if encoding == "ascii" else "\u6771\u4eac"], ["3", "a\nb"]]
+    text = io.StringIO()
+    csv.writer(text).writerows(rows)
+    reader = _zip_content_reader(text.getvalue().encode(encoding), encoding, buffer_size)
+
+    assert list(csv.reader(reader)) == rows
+
+    # the parsers read a file again from the start after they have read its header
+    reader.seek(0)
+    assert list(csv.reader(reader)) == rows
+
+
+def test_zip_content_reader_raises_on_invalid_bytes():
+    reader = _zip_content_reader(b"id,name\n1,Jos\xe9", "utf8", 1024)
+
+    with pytest.raises(UnicodeDecodeError):
+        list(csv.reader(reader))

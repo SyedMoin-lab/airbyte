@@ -1,5 +1,6 @@
 # Copyright (c) 2023 Airbyte, Inc., all rights reserved.
 
+import codecs
 import io
 import struct
 import zipfile
@@ -311,8 +312,16 @@ class ZipContentReader:
         self.raw = decompressed_stream
         self.encoding = encoding
         self.buffer_size = buffer_size
-        self.buffer = bytearray()
+        self._reset_buffer()
         self._closed = False
+
+    def _reset_buffer(self) -> None:
+        """
+        Drop the buffered data. With an encoding the buffer holds decoded text, otherwise it holds bytes.
+        """
+        self.buffer: Union[str, bytearray] = "" if self.encoding else bytearray()
+        # A chunk can end in the middle of a multi-byte character, the incremental decoder keeps its first bytes until the next chunk
+        self._decoder = codecs.getincrementaldecoder(self.encoding)() if self.encoding else None
 
     def __iter__(self):
         """
@@ -349,7 +358,7 @@ class ZipContentReader:
                 if char == "\r" and next_char == "\n":
                     line += next_char
                 else:
-                    self.buffer = next_char.encode(self.encoding) + self.buffer
+                    self.buffer = next_char + self.buffer
                 break
         return line
 
@@ -359,34 +368,19 @@ class ZipContentReader:
         """
         while len(self.buffer) < size:
             chunk = self.raw.read(self.buffer_size)
+            self.buffer += self._decoder.decode(chunk, final=not chunk) if self._decoder else chunk
             if not chunk:
                 break
-            self.buffer += chunk
 
         data = self.buffer[:size]
         self.buffer = self.buffer[size:]
-
-        try:
-            return data.decode(self.encoding) if self.encoding else bytes(data)
-        except UnicodeDecodeError:
-            if self.encoding == "utf_8_sig":
-                # utf_8_sig considers `\xef\xbb\xbf` as a single character and therefore calling `bytearray(b'\xef').decode("utf_8_sig") will
-                # cause an exception to be raised.
-                number_of_bytes_to_add = size - 1
-                if data.endswith(bytearray(b"\xef")):
-                    number_of_bytes_to_add += 2
-                elif data.endswith(bytearray(b"\xbb")):
-                    number_of_bytes_to_add += 1
-                data = data + self.buffer[:number_of_bytes_to_add]
-                self.buffer = self.buffer[number_of_bytes_to_add:]
-                return data.decode(self.encoding) if self.encoding else bytes(data)
-            raise
+        return data if self.encoding else bytes(data)
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         """
         Seek to a specific position in the decompressed stream.
         """
-        self.buffer = bytearray()
+        self._reset_buffer()
         return self.raw.seek(offset, whence)
 
     def close(self):
