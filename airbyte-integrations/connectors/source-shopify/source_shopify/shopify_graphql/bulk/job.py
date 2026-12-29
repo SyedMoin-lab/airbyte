@@ -372,7 +372,9 @@ class ShopifyBulkManager:
             raise ShopifyBulkExceptions.BulkJobCanceled(
                 f"The BULK Job: `{self._job_id}` exited with {self._job_state}, details: {response.text}"
             )
-        else:
+        elif self._supports_checkpointing:
+            # the partial result is sorted by the cursor, so the next slice can resume from the last record collected;
+            # for the other streams the partial result is ignored and the slice is re-run, see `get_adjusted_job_end`
             self._job_get_checkpointed_result(response)
             if self._job_canceled_on_checkpoint:
                 if self._job_result_filename:
@@ -671,6 +673,10 @@ class ShopifyBulkManager:
             ):
                 # the result has no records within the current slice to resume from, the slice is re-run with the checkpointing disabled
                 self._disable_checkpointing("but its result has no records within the slice to checkpoint from")
+                return slice_start
+            if not self._checkpoint_cursor_within_slice(slice_start, checkpointed_cursor, filter_checkpointed_cursor):
+                # the job was canceled as long-running with nothing to resume from, the slice is re-run with the reduced size
+                self._job_size_reduce_next()
                 return slice_start
             return self._adjust_slice_end(slice_end, checkpointed_cursor, filter_checkpointed_cursor)
 

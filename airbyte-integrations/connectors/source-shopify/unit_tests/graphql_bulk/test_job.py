@@ -22,6 +22,7 @@ from source_shopify.streams.streams import (
     InventoryLevels,
     MetafieldCustomers,
     MetafieldOrders,
+    MetafieldProductVariants,
     OrderRisks,
     ProductImages,
     Products,
@@ -684,6 +685,70 @@ def test_job_long_running_canceled_with_no_url_reduces_slice_with_checkpointing_
     assert stream.job_manager._job_size < job_size_before
     assert stream.job_manager._job_retry_slice_without_checkpoint is False
     assert stream.job_manager._job_checkpoint_disabled is True
+
+
+@pytest.mark.parametrize("stream_class", [ProductVariants, InventoryItems, InventoryLevels, MetafieldProductVariants])
+def test_job_long_running_canceled_with_url_for_stream_with_no_bulk_checkpointing_retries_reduced_slice(
+    request, requests_mock, auth_config, stream_class
+) -> None:
+    stream = stream_class(auth_config)
+    stream.job_manager._job_check_interval = 0
+    running_response = request.getfixturevalue("bulk_job_running_with_object_count_and_url_response")
+    canceled_response = request.getfixturevalue("bulk_job_canceled_with_object_count_and_url_response")
+    stream.job_manager._job_id = running_response["data"]["node"]["id"]
+    # the job runs longer than expected, so it is self-canceled to reduce the slice
+    stream.job_manager._job_created_at = pdm.now().subtract(seconds=stream.job_manager._job_max_elapsed_time + 60).to_rfc3339_string()
+    requests_mock.post(stream.job_manager.base_url, [{"json": running_response}, {"json": canceled_response}])
+    # the partial result is not sorted by the cursor, there is no position to resume from
+    partial_result = requests_mock.get(canceled_response["data"]["node"]["url"], text="")
+    job_size_before = stream.job_manager._job_size
+
+    assert list(stream.job_manager.job_get_results()) == []
+
+    slice_start, slice_end = pdm.parse("2024-01-01T00:00:00Z"), pdm.parse("2024-01-31T00:00:00Z")
+    # the slice is re-run with the reduced size, not treated as consumed
+    assert stream.job_manager.get_adjusted_job_end(slice_start, slice_end, stream._effective_checkpoint_cursor(), None) == slice_start
+    assert stream.job_manager._job_size < job_size_before
+    assert not partial_result.called
+
+
+@pytest.mark.parametrize(
+    "checkpointed_cursor, expected_end",
+    [
+        (None, None),
+        ("2023-12-31T12:00:00+00:00", None),
+        ("2024-01-01T12:00:00+00:00", "2024-01-01T12:00:00+00:00"),
+    ],
+    ids=["no_cursor", "stale_cursor", "cursor_within_slice"],
+)
+def test_job_long_running_canceled_with_url_only_resumes_from_cursor_within_slice(
+    request, requests_mock, auth_config, checkpointed_cursor, expected_end
+) -> None:
+    stream = MetafieldOrders(auth_config)
+    stream.job_manager._job_check_interval = 0
+    running_response = request.getfixturevalue("bulk_job_running_with_object_count_and_url_response")
+    canceled_response = request.getfixturevalue("bulk_job_canceled_with_object_count_and_url_response")
+    stream.job_manager._job_id = running_response["data"]["node"]["id"]
+    # the job runs longer than expected, so it is self-canceled to reduce the slice
+    stream.job_manager._job_created_at = pdm.now().subtract(seconds=stream.job_manager._job_max_elapsed_time + 60).to_rfc3339_string()
+    requests_mock.post(stream.job_manager.base_url, [{"json": running_response}, {"json": canceled_response}])
+    # the partial result has no records, e.g. only the `Order` lines without metafields
+    requests_mock.get(canceled_response["data"]["node"]["url"], text="")
+    job_size_before = stream.job_manager._job_size
+
+    assert list(stream.job_manager.job_get_results()) == []
+
+    slice_start, slice_end = pdm.parse("2024-01-01T00:00:00Z"), pdm.parse("2024-01-31T00:00:00Z")
+    adjusted_end = stream.job_manager.get_adjusted_job_end(slice_start, slice_end, checkpointed_cursor, None)
+    if expected_end:
+        assert adjusted_end == pdm.parse(expected_end)
+        assert stream.job_manager._job_size == job_size_before
+    else:
+        # nothing to resume from, the slice is re-run with the reduced size
+        assert adjusted_end == slice_start
+        assert stream.job_manager._job_size < job_size_before
+    # this is not the checkpointing problem, so the checkpointing stays enabled
+    assert stream.job_manager._job_checkpoint_disabled is False
 
 
 def test_job_read_file_invalid_filename(mocker, auth_config) -> None:
